@@ -17,7 +17,7 @@ class LikelihoodFieldModel:
     def __init__(self, map_yaml_path: str, sigma_hit: float = 0.08):
         self.sigma_hit = sigma_hit
 
-        # 1. Leer metadata del mapa (.yaml)
+        # leer mapa
         with open(map_yaml_path, 'r') as f:
             map_meta = yaml.safe_load(f)
 
@@ -25,26 +25,24 @@ class LikelihoodFieldModel:
         self.origin_x = float(map_meta['origin'][0])
         self.origin_y = float(map_meta['origin'][1])
 
-        # Resolver ruta de mapa.pgm relativa al yaml
         pgm_path = map_meta['image']
         if not os.path.isabs(pgm_path):
             pgm_path = os.path.join(os.path.dirname(map_yaml_path), pgm_path)
 
-        # 2. Leer imagen del mapa (.pgm)
+        # Leer imagen del mapa 
         self.map_img = cv2.imread(pgm_path, cv2.IMREAD_GRAYSCALE)
         if self.map_img is None:
             raise FileNotFoundError(f"No se pudo cargar el mapa: {pgm_path}")
 
         self.height, self.width = self.map_img.shape
 
-        # 3. Precalcular el campo de verosimilitud (Likelihood Field)
-        # En mapa.pgm: 0 = ocupado, 255 = libre.
+        # Precalcular el campo de verosimilitud 
         # distance_transform_edt calcula distancia desde celdas != 0 hacia celdas == 0
         free_mask = (self.map_img > 127).astype(np.uint8)
         dist_pixels = distance_transform_edt(free_mask)
         dist_meters = dist_pixels * self.resolution
 
-        # Distribución Gaussiana de media 0 y desviación sigma_hit (solo P_hit)
+        # Distribución Gaussiana de media 0 y desviación sigma_hit 
         norm_factor = 1.0 / np.sqrt(2.0 * np.pi * (self.sigma_hit ** 2))
         self.likelihood_field = norm_factor * np.exp(
             -0.5 * (dist_meters ** 2) / (self.sigma_hit ** 2)
@@ -55,7 +53,7 @@ class LikelihoodFieldModel:
         self.out_of_bounds_log_prob = np.log(self.min_prob)
 
     def world_to_grid(self, x, y):
-        """Convierte coordenadas métricas (origen abajo-izq) a índices (row, col)."""
+        """Convierte coordenadas métricas a índices"""
         col = np.floor((x - self.origin_x) / self.resolution).astype(int)
         row = (self.height - 1) - np.floor((y - self.origin_y) / self.resolution).astype(int)
         return row, col
@@ -71,7 +69,7 @@ class LikelihoodFieldModel:
         return ranges[valid][::step], angles[valid][::step]
 
     def compute_log_likelihood_single(self, x: float, y: float, theta: float, ranges: np.ndarray, angles: np.ndarray) -> float:
-        """Evalúa una sola pose (útil para el Filtro de Partículas en Actividad 3)."""
+        """Evalúa una sola pose"""
         if len(ranges) == 0:
             return 0.0
 
@@ -88,15 +86,15 @@ class LikelihoodFieldModel:
     def compute_likelihood_grid(self, scan_msg: LaserScan, theta: float = 0.0, grid_step: int = 4, beam_step: int = 6):
         """
         Evalúa P(z_t | x_t, m) de forma vectorizada sobre toda la grilla del mapa
-        para un ángulo fijo (theta = 0° en la demostración de Actividad 2).
+        para un ángulo fijo (theta = 0° por enunciado)
         """
         ranges, angles = self.get_valid_beams(scan_msg, step=beam_step)
         if len(ranges) == 0:
             return np.zeros((self.height, self.width), dtype=np.float32)
 
         # Desplazamientos relativos de los rayos para theta fijo
-        dx = ranges * np.cos(theta + angles)  # shape (K,)
-        dy = ranges * np.sin(theta + angles)  # shape (K,)
+        dx = ranges * np.cos(theta + angles) 
+        dy = ranges * np.sin(theta + angles)  
 
         # Muestrear celdas libres del mapa cada grid_step píxeles
         rows_sample = np.arange(0, self.height, grid_step)
@@ -108,7 +106,6 @@ class LikelihoodFieldModel:
         ys = self.origin_y + (self.height - 1 - grid_r + 0.5) * self.resolution
 
         # Proyectar todos los rayos desde todas las poses simultáneamente
-        # Shapes: (H_s, W_s, 1) + (1, 1, K) -> (H_s, W_s, K)
         x_hits = xs[:, :, None] + dx[None, None, :]
         y_hits = ys[:, :, None] + dy[None, None, :]
 
@@ -126,7 +123,7 @@ class LikelihoodFieldModel:
         if not np.any(free_sub):
             return np.zeros((self.height, self.width), dtype=np.float32)
 
-        # Convertir de log-likelihood a probabilidad normalizada [0, 1] sin underflow
+        # Convertir de log-likelihood a probabilidad normalizada
         max_log = np.max(total_log_p[free_sub])
         prob_sub = np.exp(total_log_p - max_log)
         prob_sub[~free_sub] = 0.0
@@ -151,8 +148,7 @@ class SensorModelDemoNode(Node):
         self.sub_scan = self.create_subscription(LaserScan, '/scan', self.scan_callback, 10)
         self.get_logger().info(f'Modelo de sensor listo. Mapa cargado desde: {map_yaml}')
 
-        # Configurar visualización interactiva con Matplotlib
-        # Configurar visualización en una sola figura
+        # Plot
         plt.ion()
         self.fig, (self.ax_field, self.ax_prob) = plt.subplots(1, 2, figsize=(11, 5))
 
@@ -166,7 +162,6 @@ class SensorModelDemoNode(Node):
             cmap='hot', alpha=0.65, vmin=0.0, vmax=1.0
         )
 
-        # Timer para refrescar el gráfico cada 0.5 s
         self.create_timer(0.5, self.update_plot)
 
     def scan_callback(self, msg: LaserScan):
