@@ -14,7 +14,7 @@ from sensor_msgs.msg import LaserScan
 
 
 class LikelihoodFieldModel:
-    def __init__(self, map_yaml_path: str, sigma_hit: float = 0.08):
+    def __init__(self, map_yaml_path: str, sigma_hit: float = 0.15):
         self.sigma_hit = sigma_hit
 
         # leer mapa
@@ -58,15 +58,20 @@ class LikelihoodFieldModel:
         row = (self.height - 1) - np.floor((y - self.origin_y) / self.resolution).astype(int)
         return row, col
 
-    def get_valid_beams(self, scan_msg: LaserScan, step: int = 4):
-        """Filtra lecturas válidas (< z_max, finitas) y submuestrea para mayor velocidad."""
+    def get_valid_beams(self, scan_msg: LaserScan, num_beams: int = 10):
         ranges = np.array(scan_msg.ranges, dtype=np.float32)
         angles = scan_msg.angle_min + np.arange(len(ranges)) * scan_msg.angle_increment
 
-        z_max = min(scan_msg.range_max, 3.99)  # Descartar lecturas en z_max = 4.0 m
+        z_max = min(scan_msg.range_max, 3.99)
         valid = np.isfinite(ranges) & (ranges > scan_msg.range_min) & (ranges < z_max)
 
-        return ranges[valid][::step], angles[valid][::step]
+        valid_ranges = ranges[valid]
+        valid_angles = angles[valid]
+
+        if len(valid_ranges) > num_beams:
+            idx = np.linspace(0, len(valid_ranges) - 1, num_beams, dtype=int)
+            return valid_ranges[idx], valid_angles[idx]
+        return valid_ranges, valid_angles
 
     def compute_log_likelihood_single(self, x: float, y: float, theta: float, ranges: np.ndarray, angles: np.ndarray) -> float:
         """Evalúa una sola pose"""
@@ -83,12 +88,12 @@ class LikelihoodFieldModel:
 
         return float(np.sum(log_probs))
 
-    def compute_likelihood_grid(self, scan_msg: LaserScan, theta: float = 0.0, grid_step: int = 4, beam_step: int = 6):
+    def compute_likelihood_grid(self, scan_msg: LaserScan, theta: float = 0.0, grid_step: int = 4, num_beams: int = 10):
         """
         Evalúa P(z_t | x_t, m) de forma vectorizada sobre toda la grilla del mapa
         para un ángulo fijo (theta = 0° por enunciado)
         """
-        ranges, angles = self.get_valid_beams(scan_msg, step=beam_step)
+        ranges, angles = self.get_valid_beams(scan_msg, num_beams=num_beams)
         if len(ranges) == 0:
             return np.zeros((self.height, self.width), dtype=np.float32)
 
@@ -124,12 +129,15 @@ class LikelihoodFieldModel:
             return np.zeros((self.height, self.width), dtype=np.float32)
 
         # Convertir de log-likelihood a probabilidad normalizada
-        max_log = np.max(total_log_p[free_sub])
+        max_log = np.max(total_log_p)
         prob_sub = np.exp(total_log_p - max_log)
-        prob_sub[~free_sub] = 0.0
 
-        # Reescalar al tamaño original del mapa para graficar encima
-        prob_full = cv2.resize(prob_sub.astype(np.float32), (self.width, self.height), interpolation=cv2.INTER_NEAREST)
+        # Interpolación lineal para que el barrido de 10 pixeles se vea suave
+        prob_full = cv2.resize(
+            prob_sub.astype(np.float32),
+            (self.width, self.height),
+            interpolation=cv2.INTER_LINEAR
+        )
         return prob_full
 
 
@@ -137,7 +145,7 @@ class SensorModelDemoNode(Node):
     def __init__(self):
         super().__init__('sensor_model_node')
         self.declare_parameter('map_yaml', '')
-        self.declare_parameter('sigma_hit', 0.08)
+        self.declare_parameter('sigma_hit', 0.15)
 
         map_yaml = self.get_parameter('map_yaml').get_parameter_value().string_value
         sigma_hit = self.get_parameter('sigma_hit').get_parameter_value().double_value
@@ -150,16 +158,13 @@ class SensorModelDemoNode(Node):
 
         # Plot
         plt.ion()
-        self.fig, (self.ax_field, self.ax_prob) = plt.subplots(1, 2, figsize=(11, 5))
+        self.fig, self.ax = plt.subplots(figsize=(6, 6))
+        self.ax.set_title('P[zt | xt, m]')
+        self.ax.axis('off')
 
-        self.ax_field.set_title('Campo de Verosimilitud')
-        self.ax_field.imshow(self.model.likelihood_field, cmap='gray')
-
-        self.ax_prob.set_title('P(z_t | x_t, m)')
-        self.ax_prob.imshow(self.model.map_img, cmap='gray')
-        self.heatmap = self.ax_prob.imshow(
+        self.img_plot = self.ax.imshow(
             np.zeros_like(self.model.map_img, dtype=np.float32),
-            cmap='hot', alpha=0.65, vmin=0.0, vmax=1.0
+            cmap='gray', vmin=0.0, vmax=1.0
         )
 
         self.create_timer(0.5, self.update_plot)
@@ -170,8 +175,13 @@ class SensorModelDemoNode(Node):
     def update_plot(self):
         if self.latest_scan is None:
             return
-        prob_map = self.model.compute_likelihood_grid(self.latest_scan, theta=0.0, grid_step=4, beam_step=6)
-        self.heatmap.set_data(prob_map)
+        prob_map = self.model.compute_likelihood_grid(self.latest_scan, theta=0.0, grid_step=10)
+
+        # Fondo gris base + verosimilitud en blanco, y paredes en negro puro (0.0)
+        display = 0.4 + 0.6 * prob_map
+        display[self.model.map_img < 127] = 0.0
+
+        self.img_plot.set_data(display)
         self.fig.canvas.draw_idle()
         self.fig.canvas.flush_events()
 

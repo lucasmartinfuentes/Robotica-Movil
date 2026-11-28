@@ -13,6 +13,6 @@
 
   <node pkg="lab3" name="sensor_model_node" exec="sensor_model" output="screen">
     <param name="map_yaml" value="$(find-pkg-share lab3)/maps/mapa.yaml" />
-    <param name="sigma_hit" value="0.08" />
+    <param name="sigma_hit" value="0.15" />
   </node>
 </launch>
