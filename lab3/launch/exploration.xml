@@ -1,8 +1,0 @@
-<launch>
-  <arg name="simulador" default="false"/>
-  <group if="$(var simulador)">
-    <include file="$(find-pkg-share lab3)/launch/simulador.xml"/>
-  </group>
-  <node pkg="lab3" exec="explorer" name="explorer" output="screen"/>
-  <node pkg="lab3" exec="explore_client" name="explore_client" output="screen"/>
-</launch>

@@ -48,9 +48,10 @@ class ParticleFilter(Node):
 
     def timer_cb(self):
         if self.esperando == 'displacement' and self.ahora() - self.t > 5.0:
-            self.explore_pub.publish(Empty())
-            self.t = self.ahora()
-
+            if self.t == 0.0:
+                self.publicar()
+            self.explore_pub.publish(Empty()); self.t = self.ahora()
+            
     def displacement_cb(self, msg):
         q = msg.orientation
         dth = euler_from_quaternion([q.x, q.y, q.z, q.w])[2]

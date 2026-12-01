@@ -27,7 +27,6 @@ setup(
             'sensor_model = lab3.sensor_model:main',
             'explorer = lab3.explorer:main',
             'particle_filter = lab3.particle_filter:main',
-            'explore_client = lab3.explore_client:main',
         ],
     },
 )
