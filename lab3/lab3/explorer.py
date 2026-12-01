@@ -74,7 +74,7 @@ class Explorer(Node):
         if self.mov == 'avanzar':
             distancia = math.hypot(x - x0, y - y0)
             if distancia < 0.2:
-                vel.linear.x = 0.1
+                vel.linear.x = 0.15
                 self.cmd_pub.publish(vel)
             else:
                 self.terminar(distancia, 0.0)
@@ -82,7 +82,7 @@ class Explorer(Node):
             giro = yaw - yaw0
             giro = math.atan2(math.sin(giro), math.cos(giro))
             if abs(giro) < math.pi / 2:
-                vel.angular.z = 0.5 * self.sentido
+                vel.angular.z = 0.75 * self.sentido
                 self.cmd_pub.publish(vel)
             else:
                 self.terminar(0.0, giro)

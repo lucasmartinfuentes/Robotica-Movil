@@ -1,0 +1,4 @@
+<launch>
+  <node pkg="lab3" exec="explorer" name="explorer" output="screen" />
+  <node pkg="lab3" exec="cliente" name="cliente" output="screen" />
+</launch>

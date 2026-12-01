@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'sensor_model = lab3.sensor_model:main',
             'explorer = lab3.explorer:main',
+            'cliente = lab3.cliente:main',
         ],
     },
 )
