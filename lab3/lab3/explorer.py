@@ -26,6 +26,8 @@ class Explorer(Node):
         self.inicio = None
         self.mov = None #avanzar o girar
         self.sentido = 1
+        self.ultimo = None
+        self.lado = random.choice([1, -1]) #mano izq o der
 
     def scan_cb(self, msj):
         self.ranges = msj.ranges
@@ -35,11 +37,24 @@ class Explorer(Node):
             return
         self.inicio = self.pose
         distancia_min = min(self.ranges)
-        if distancia_min < 0.45: #pared cerca
+        if self.ultimo == 'avanzar': #mira al lado de la pared
             self.mov = 'girar'
-            self.sentido = random.choice([1, -1])
+            self.sentido = self.lado
+            self.ultimo = 'mirar'
+        elif self.ultimo == 'mirar' and distancia_min > 0.6: #hay pasada
+            self.mov = 'avanzar'
+            self.ultimo = 'avanzar'
+        elif self.ultimo == 'mirar': #no hay, vuelve
+            self.mov = 'girar'
+            self.sentido = -self.lado
+            self.ultimo = 'volver'
+        elif distancia_min < 0.45: #pared cerca
+            self.mov = 'girar'
+            self.sentido = -self.lado
+            self.ultimo = 'pared'
         else:
             self.mov = 'avanzar'
+            self.ultimo = 'avanzar'
         self.get_logger().info('%s, min=%.2f' % (self.mov, distancia_min))
 
     def odom_cb(self, msj):
