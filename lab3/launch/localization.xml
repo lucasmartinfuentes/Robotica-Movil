@@ -1,0 +1,15 @@
+<launch>
+  <arg name="simulador" default="false"/>
+  <arg name="x" default="0.5"/>
+  <arg name="y" default="0.5"/>
+  <arg name="yaw" default="0.0"/>
+  <group if="$(var simulador)">
+    <include file="$(find-pkg-share lab3)/launch/simulador.xml">
+      <arg name="x" value="$(var x)"/>
+      <arg name="y" value="$(var y)"/>
+      <arg name="yaw" value="$(var yaw)"/>
+    </include>
+  </group>
+  <node pkg="lab3" exec="explorer" name="explorer" output="screen"/>
+  <node pkg="lab3" exec="particle_filter" name="particle_filter" output="screen"/>
+</launch>
