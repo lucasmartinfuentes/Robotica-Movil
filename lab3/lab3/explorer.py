@@ -82,7 +82,7 @@ class Explorer(Node):
             giro = yaw - yaw0
             giro = math.atan2(math.sin(giro), math.cos(giro))
             if abs(giro) < math.pi / 2:
-                vel.angular.z = 0.75 * self.sentido
+                vel.angular.z = 0.7 * self.sentido
                 self.cmd_pub.publish(vel)
             else:
                 self.terminar(0.0, giro)
