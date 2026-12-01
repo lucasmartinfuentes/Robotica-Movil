@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import math
 import yaml
 import cv2
 import numpy as np
@@ -14,10 +15,10 @@ from sensor_msgs.msg import LaserScan
 
 
 class LikelihoodFieldModel:
-    def __init__(self, map_yaml_path: str, sigma_hit: float = 0.15):
+    def __init__(self, map_yaml_path, sigma_hit=0.15):
         self.sigma_hit = sigma_hit
 
-        # leer mapa
+        # Leer mapa
         with open(map_yaml_path, 'r') as f:
             map_meta = yaml.safe_load(f)
 
@@ -29,7 +30,7 @@ class LikelihoodFieldModel:
         if not os.path.isabs(pgm_path):
             pgm_path = os.path.join(os.path.dirname(map_yaml_path), pgm_path)
 
-        # Leer imagen del mapa 
+        # Leer imagen del mapa en escala de grises 
         self.map_img = cv2.imread(pgm_path, cv2.IMREAD_GRAYSCALE)
         if self.map_img is None:
             raise FileNotFoundError(f"No se pudo cargar el mapa: {pgm_path}")
@@ -37,107 +38,108 @@ class LikelihoodFieldModel:
         self.height, self.width = self.map_img.shape
 
         # Precalcular el campo de verosimilitud 
-        # distance_transform_edt calcula distancia desde celdas != 0 hacia celdas == 0
         free_mask = (self.map_img > 127).astype(np.uint8)
         dist_pixels = distance_transform_edt(free_mask)
         dist_meters = dist_pixels * self.resolution
 
-        # Distribución Gaussiana de media 0 y desviación sigma_hit 
-        norm_factor = 1.0 / np.sqrt(2.0 * np.pi * (self.sigma_hit ** 2))
+        # Aplicar fórmula de la Gaussiana de media 0 y desviación sigma_hit
+        norm_factor = 1.0 / math.sqrt(2.0 * math.pi * (self.sigma_hit ** 2))
         self.likelihood_field = norm_factor * np.exp(
             -0.5 * (dist_meters ** 2) / (self.sigma_hit ** 2)
         )
-        # Piso mínimo para evitar log(0)
+
+        # Guardamos el logaritmo para sumar en vez de multiplicar
         self.min_prob = 1e-9
         self.log_likelihood_field = np.log(np.maximum(self.likelihood_field, self.min_prob))
-        self.out_of_bounds_log_prob = np.log(self.min_prob)
+        self.out_of_bounds_log_prob = math.log(self.min_prob)
 
     def world_to_grid(self, x, y):
-        """Convierte coordenadas métricas a índices"""
-        col = np.floor((x - self.origin_x) / self.resolution).astype(int)
-        row = (self.height - 1) - np.floor((y - self.origin_y) / self.resolution).astype(int)
+        """Convierte coordenadas en metros (x, y) a índices de la imagen (fila, columna)"""
+        col = math.floor((x - self.origin_x) / self.resolution)
+        row = (self.height - 1) - math.floor((y - self.origin_y) / self.resolution)
         return row, col
 
-    def get_valid_beams(self, scan_msg: LaserScan, num_beams: int = 10):
-        ranges = np.array(scan_msg.ranges, dtype=np.float32)
-        angles = scan_msg.angle_min + np.arange(len(ranges)) * scan_msg.angle_increment
-
+    def get_valid_beams(self, scan_msg, num_beams=10):
+        """Filtra los rayos válidos del LiDAR y devuelve como máximo num_beams rayos"""
         z_max = min(scan_msg.range_max, 3.99)
-        valid = np.isfinite(ranges) & (ranges > scan_msg.range_min) & (ranges < z_max)
+        valid_ranges = []
+        valid_angles = []
 
-        valid_ranges = ranges[valid]
-        valid_angles = angles[valid]
+        # Recorremos todas las lecturas del láser una por una
+        for i, dist in enumerate(scan_msg.ranges):
+            if not math.isfinite(dist):
+                continue
+            if scan_msg.range_min < dist < z_max:
+                angle = scan_msg.angle_min + i * scan_msg.angle_increment
+                valid_ranges.append(dist)
+                valid_angles.append(angle)
 
-        if len(valid_ranges) > num_beams:
-            idx = np.linspace(0, len(valid_ranges) - 1, num_beams, dtype=int)
-            return valid_ranges[idx], valid_angles[idx]
-        return valid_ranges, valid_angles
+        # Si hay más rayos que num_beams, tomamos una muestra equiespaciada
+        total = len(valid_ranges)
+        if total <= num_beams:
+            return valid_ranges, valid_angles
 
-    def compute_log_likelihood_single(self, x: float, y: float, theta: float, ranges: np.ndarray, angles: np.ndarray) -> float:
-        """Evalúa una sola pose"""
+        step = total / num_beams
+        selected_ranges = []
+        selected_angles = []
+        for k in range(num_beams):
+            idx = int(k * step)
+            selected_ranges.append(valid_ranges[idx])
+            selected_angles.append(valid_angles[idx])
+
+        return selected_ranges, selected_angles
+
+    def compute_log_likelihood_single(self, x, y, theta, ranges, angles):
+        """Calcula la log-verosimilitud de una sola pose (x, y, theta)."""
         if len(ranges) == 0:
             return 0.0
 
-        x_hit = x + ranges * np.cos(theta + angles)
-        y_hit = y + ranges * np.sin(theta + angles)
-        rows, cols = self.world_to_grid(x_hit, y_hit)
+        total_log_prob = 0.0
 
-        in_bounds = (rows >= 0) & (rows < self.height) & (cols >= 0) & (cols < self.width)
-        log_probs = np.full(len(ranges), self.out_of_bounds_log_prob, dtype=np.float64)
-        log_probs[in_bounds] = self.log_likelihood_field[rows[in_bounds], cols[in_bounds]]
+        for i in range(len(ranges)):
+            dist = ranges[i]
+            ang = angles[i]
 
-        return float(np.sum(log_probs))
+            # Proyectar la punta del rayo al mapa
+            x_hit = x + dist * math.cos(theta + ang)
+            y_hit = y + dist * math.sin(theta + ang)
 
-    def compute_likelihood_grid(self, scan_msg: LaserScan, theta: float = 0.0, grid_step: int = 4, num_beams: int = 10):
-        """
-        Evalúa P(z_t | x_t, m) de forma vectorizada sobre toda la grilla del mapa
-        para un ángulo fijo (theta = 0° por enunciado)
-        """
+            row, col = self.world_to_grid(x_hit, y_hit)
+
+            # Consultar el campo precalculado si cae dentro del mapa
+            if 0 <= row < self.height and 0 <= col < self.width:
+                total_log_prob += float(self.log_likelihood_field[row, col])
+            else:
+                total_log_prob += self.out_of_bounds_log_prob
+
+        return total_log_prob
+
+    def compute_likelihood_grid(self, scan_msg, theta=0.0, grid_step=10, num_beams=10):
+        """Recorre el mapa cada grid_step píxeles y calcula P(z_t | x_t, m) para cada pose."""
         ranges, angles = self.get_valid_beams(scan_msg, num_beams=num_beams)
         if len(ranges) == 0:
             return np.zeros((self.height, self.width), dtype=np.float32)
 
-        # Desplazamientos relativos de los rayos para theta fijo
-        dx = ranges * np.cos(theta + angles) 
-        dy = ranges * np.sin(theta + angles)  
+        rows_list = list(range(0, self.height, grid_step))
+        cols_list = list(range(0, self.width, grid_step))
 
-        # Muestrear celdas libres del mapa cada grid_step píxeles
-        rows_sample = np.arange(0, self.height, grid_step)
-        cols_sample = np.arange(0, self.width, grid_step)
-        grid_r, grid_c = np.meshgrid(rows_sample, cols_sample, indexing='ij')
+        # Matriz para guardar el log-likelihood de cada pose evaluada
+        log_grid = np.zeros((len(rows_list), len(cols_list)), dtype=np.float64)
 
-        # Convertir celdas muestreadas a metros
-        xs = self.origin_x + (grid_c + 0.5) * self.resolution
-        ys = self.origin_y + (self.height - 1 - grid_r + 0.5) * self.resolution
+        for i, r in enumerate(rows_list):
+            for j, c in enumerate(cols_list):
+                # Pasar de pixel (r, c) a metros (x, y)
+                x = self.origin_x + (c + 0.5) * self.resolution
+                y = self.origin_y + (self.height - 1 - r + 0.5) * self.resolution
 
-        # Proyectar todos los rayos desde todas las poses simultáneamente
-        x_hits = xs[:, :, None] + dx[None, None, :]
-        y_hits = ys[:, :, None] + dy[None, None, :]
+                log_grid[i, j] = self.compute_log_likelihood_single(x, y, theta, ranges, angles)
 
-        hit_r, hit_c = self.world_to_grid(x_hits, y_hits)
-        in_bounds = (hit_r >= 0) & (hit_r < self.height) & (hit_c >= 0) & (hit_c < self.width)
+        # Normalizar de log-likelihood a probabilidad en [0, 1]
+        max_log = np.max(log_grid)
+        prob_small = np.exp(log_grid - max_log).astype(np.float32)
 
-        log_p = np.full(hit_r.shape, self.out_of_bounds_log_prob, dtype=np.float64)
-        log_p[in_bounds] = self.log_likelihood_field[hit_r[in_bounds], hit_c[in_bounds]]
-
-        # Sumar log-probabilidades a lo largo de los K rayos
-        total_log_p = np.sum(log_p, axis=2)
-
-        # Enmascarar obstáculos (el robot no puede estar dentro de una pared)
-        free_sub = self.map_img[grid_r, grid_c] > 127
-        if not np.any(free_sub):
-            return np.zeros((self.height, self.width), dtype=np.float32)
-
-        # Convertir de log-likelihood a probabilidad normalizada
-        max_log = np.max(total_log_p)
-        prob_sub = np.exp(total_log_p - max_log)
-
-        # Interpolación lineal para que el barrido de 10 pixeles se vea suave
-        prob_full = cv2.resize(
-            prob_sub.astype(np.float32),
-            (self.width, self.height),
-            interpolation=cv2.INTER_LINEAR
-        )
+        # Agrandar la matriz pequeña al tamaño original del mapa (suavizando los bordes)
+        prob_full = cv2.resize(prob_small, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
         return prob_full
 
 
@@ -156,28 +158,28 @@ class SensorModelDemoNode(Node):
         self.sub_scan = self.create_subscription(LaserScan, '/scan', self.scan_callback, 10)
         self.get_logger().info(f'Modelo de sensor listo. Mapa cargado desde: {map_yaml}')
 
-        # Plot
+        # Graficar
         plt.ion()
         self.fig, self.ax = plt.subplots(figsize=(6, 6))
         self.ax.set_title('P[zt | xt, m]')
         self.ax.axis('off')
 
         self.img_plot = self.ax.imshow(
-            np.zeros_like(self.model.map_img, dtype=np.float32),
+            np.zeros((self.model.height, self.model.width), dtype=np.float32),
             cmap='gray', vmin=0.0, vmax=1.0
         )
 
         self.create_timer(0.5, self.update_plot)
 
-    def scan_callback(self, msg: LaserScan):
+    def scan_callback(self, msg):
         self.latest_scan = msg
 
     def update_plot(self):
         if self.latest_scan is None:
             return
+
         prob_map = self.model.compute_likelihood_grid(self.latest_scan, theta=0.0, grid_step=10)
 
-        # Fondo gris base + verosimilitud en blanco, y paredes en negro puro (0.0)
         display = 0.4 + 0.6 * prob_map
         display[self.model.map_img < 127] = 0.0
 
