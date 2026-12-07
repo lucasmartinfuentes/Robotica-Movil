@@ -10,7 +10,7 @@
 
   <!-- Mundo: carga el mapa de la bodega y lo publica en /world_map -->
   <node pkg="very_simple_robot_simulator" exec="world_state_gui.py" name="world_state_gui" output="screen">
-    <param name="map_file" value="$(find-pkg-share proyecto_grupo_x_2026)/maps/mapa_bodega.yaml" />
+    <param name="map_file" value="$(find-pkg-share proyecto_grupo_9_2026)/maps/mapa_bodega.yaml" />
   </node>
 
   <!-- TF estática base_link -> laser: el láser está en el centro del robot, sin desplazamiento ni giro -->
