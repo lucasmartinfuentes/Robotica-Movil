@@ -1,0 +1,22 @@
+<launch>
+  <!-- Robot: integra /cmd_vel y publica /odom, /real_pose y la TF odom -> base_link -->
+  <node pkg="very_simple_robot_simulator" exec="kobuki_simulator.py" name="kobuki_simulator" output="screen" />
+
+  <!-- Láser: va ANTES del mundo para alcanzar a recibir el mapa (que se publica una sola vez) -->
+  <node pkg="very_simple_robot_simulator" exec="lidar_simulator" name="lidar_simulator" output="screen">
+    <param name="effective_hfov" value="181.0" />
+    <param name="view_depth" value="20.0" />
+  </node>
+
+  <!-- Mundo: carga el mapa de la bodega y lo publica en /world_map -->
+  <node pkg="very_simple_robot_simulator" exec="world_state_gui.py" name="world_state_gui" output="screen">
+    <param name="map_file" value="$(find-pkg-share proyecto_grupo_x_2026)/maps/mapa_bodega.yaml" />
+  </node>
+
+  <!-- TF estática base_link -> laser: el láser está en el centro del robot, sin desplazamiento ni giro -->
+  <node pkg="tf2_ros" exec="static_transform_publisher" name="base_link_to_laser"
+        args="--x 0 --y 0 --z 0 --roll 0 --pitch 0 --yaw 0 --frame-id base_link --child-frame-id laser" />
+
+  <!-- Visualizador -->
+  <node pkg="rviz2" exec="rviz2" name="rviz" output="screen" />
+</launch>
