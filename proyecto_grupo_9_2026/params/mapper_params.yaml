@@ -1,0 +1,38 @@
+
+slam_toolbox:
+  ros__parameters:
+    # Reloj
+    use_sim_time: false
+
+    # Frames del robot
+    map_frame: map
+    odom_frame: odom
+    base_frame: base_link
+
+    # Tópico del LiDAR
+    scan_topic: /scan
+
+    # Modo de funcionamiento
+    mode: mapping
+
+    # Publicación del mapa
+    map_update_interval: 2.0
+    resolution: 0.05
+
+    # Procesamiento del LiDAR
+    throttle_scans: 1
+    minimum_time_interval: 0.1
+    transform_timeout: 0.2
+    tf_buffer_duration: 30.0
+
+    # Publicación de TF
+    transform_publish_period: 0.02
+
+    # Distancia máxima considerada
+    max_laser_range: 12.0
+
+    # Optimización
+    enable_interactive_mode: true
+
+
+
