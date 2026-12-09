@@ -1,0 +1,9 @@
+<launch>
+  <!-- sim + amcl + rviz -->
+  <include file="$(find-pkg-share proyecto_grupo_9_2026)/launch/actividad3.launch.xml" />
+
+  <!-- nav2 -->
+  <include file="$(find-pkg-share nav2_bringup)/launch/navigation_launch.py">
+    <arg name="params_file" value="$(find-pkg-share proyecto_grupo_9_2026)/params/nav2_params.yaml" />
+  </include>
+</launch>
